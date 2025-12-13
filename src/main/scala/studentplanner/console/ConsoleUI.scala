@@ -15,9 +15,18 @@ case class MenuItem(text: String, action: Calendar => Option[Calendar])
 case class Menu(title: String, items: List[MenuItem]):
   def show: String =
     val header = s"\n${"=" * 50}\n$title\n${"=" * 50}"
-    val itemsList = items.zipWithIndex.map { case (item, idx) =>
+
+    //  индексы к пунктам меню
+    val itemsWithIndex = items.zipWithIndex
+
+    // Форматируем 
+    val formattedItems = itemsWithIndex.map { case (item, idx) =>
       s"${idx + 1}. ${item.text}"
-    }.mkString("\n")
+    }
+
+    // Одна строка
+    val itemsList = formattedItems.mkString("\n")
+
     val footer = s"0. ${if title == "ГЛАВНОЕ МЕНЮ" then "Выход" else "Назад"}\n${"=" * 50}"
     s"$header\n$itemsList\n$footer"
 

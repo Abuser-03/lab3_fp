@@ -16,23 +16,37 @@ object NotificationService:
     val soon = now.plusHours(withinHours)
     val formatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
 
-    events
-      .filter(e => e.startTime.isAfter(now) && e.startTime.isBefore(soon))
-      .map { event =>
-        val message = formatUpcomingMessage(event, formatter)
-        (event, message)
-      }
+    // ближайшие часы
+    val upcomingEvents = events.filter { event =>
+      val isAfterNow = event.startTime.isAfter(now)
+      val isBeforeSoon = event.startTime.isBefore(soon)
+      isAfterNow && isBeforeSoon
+    }
+
+    // для каждого события сообщение
+    val notifications = upcomingEvents.map { event =>
+      val message = formatUpcomingMessage(event, formatter)
+      (event, message)
+    }
+
+    notifications
 
   def checkNotificationDecorators(
     enrichedEvents: List[EventWithNotification],
     now: LocalDateTime = LocalDateTime.now()
   ): List[(Event, String)] =
-    enrichedEvents
-      .filter(_.shouldNotify(now))
-      .map { enriched =>
-        val message = formatNotificationMessage(enriched)
-        (enriched.event, message)
-      }
+    // Шаг 1: Фильтруем события "сейчас"
+    val eventsToNotify = enrichedEvents.filter { enriched =>
+      enriched.shouldNotify(now)
+    }
+
+    // Формируем уведомления
+    val notifications = eventsToNotify.map { enriched =>
+      val message = formatNotificationMessage(enriched)
+      (enriched.event, message)
+    }
+
+    notifications
 
   def notify(
     events: List[(Event, String)],
@@ -46,11 +60,11 @@ object NotificationService:
     val notifications = checkUpcoming(events, withinHours = withinHours)
 
     println("\n" + "=" * 50)
-    println("🔔 УВЕДОМЛЕНИЯ О ПРЕДСТОЯЩИХ МЕРОПРИЯТИЯХ")
+    println("УВЕДОМЛЕНИЯ О ПРЕДСТОЯЩИХ МЕРОПРИЯТИЯХ")
     println("=" * 50)
 
     if notifications.isEmpty then
-      println(s"📭 Нет предстоящих мероприятий в ближайшие $withinHours часа.")
+      println(s" Нет предстоящих мероприятий в ближайшие $withinHours часа.")
     else
       notifications.foreach { case (event, message) =>
         println(s"[УВЕДОМЛЕНИЕ] $message")
@@ -60,14 +74,19 @@ object NotificationService:
     println("=" * 50)
 
   private def formatUpcomingMessage(event: Event, formatter: DateTimeFormatter): String =
-    val lines = List(
+    
+    val allLines = List(
       s"Скоро начнется мероприятие: ${event.title}",
       s"  🕐 Время: ${event.startTime.format(formatter)}",
       if event.location.nonEmpty then s"  📍 Место: ${event.location}" else "",
       s"  📝 Описание: ${event.description}"
-    ).filter(_.nonEmpty)
+    )
+    
+    val nonEmptyLines = allLines.filter(_.nonEmpty)
 
-    lines.mkString("\n")
+    
+    val message = nonEmptyLines.mkString("\n")
+    message
 
   private def formatNotificationMessage(enriched: EventWithNotification): String =
     val formatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
@@ -79,13 +98,13 @@ object NotificationService:
        |""".stripMargin.trim
 
   val consoleHandler: NotificationHandler = (event, message) =>
-    println(s"[🔔 NOTIFICATION] $message")
+    println(s"[NOTIFICATION] $message")
 
   val emailHandler: NotificationHandler = (event, message) =>
-    println(s"[📧 EMAIL] Отправка email: ${event.title}")
+    println(s"[EMAIL] Отправка email: ${event.title}")
 
   val pushHandler: NotificationHandler = (event, message) =>
-    println(s"[📱 PUSH] Отправка push-уведомления: ${event.title}")
+    println(s"[PUSH] Отправка push-уведомления: ${event.title}")
 
   def combine(handlers: NotificationHandler*): NotificationHandler =
     (event, message) => handlers.foreach(_(event, message))

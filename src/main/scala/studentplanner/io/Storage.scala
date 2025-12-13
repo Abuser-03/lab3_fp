@@ -29,14 +29,26 @@ object Storage:
     if condition then operation else default
 
   def loadEvents(filePath: String = defaultFilePath): Either[String, List[Event]] =
-    Try {
+
+    val fileReadResult = Try {
       Using(Source.fromFile(filePath))(_.mkString).get
     }.toEither
-      .left.map(e => s"Не удалось прочитать файл: ${e.getMessage}")
-      .flatMap { json =>
-        Serialization.eventsFromJson(json)
-          .left.map(e => s"Ошибка парсинга JSON: ${e.getMessage}")
-      }
+
+    // Проверка реза 
+    if fileReadResult.isLeft then
+      return Left(s"Не удалось прочитать файл: ${fileReadResult.left.getOrElse(new Exception("Unknown error")).getMessage}")
+    
+    val jsonContent = fileReadResult.getOrElse("")
+
+    
+    val parseResult = Serialization.eventsFromJson(jsonContent)
+
+
+    if parseResult.isLeft then
+      val error = parseResult.left.getOrElse(new Exception("Unknown error"))
+      return Left(s"Ошибка парсинга JSON: ${error.getMessage}")
+
+    Right(parseResult.getOrElse(List.empty))
 
   def saveEvents(events: List[Event], filePath: String = defaultFilePath): Either[String, Unit] =
     Try {
