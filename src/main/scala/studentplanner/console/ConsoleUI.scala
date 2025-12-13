@@ -261,6 +261,8 @@ object ConsoleUI:
       now.plusHours(4),
       "Аудитория",
       " GoF",
+      "",
+      "В.А."
     )
 
     val meeting = Event.createMeeting(
