@@ -256,13 +256,11 @@ object ConsoleUI:
     val now = LocalDateTime.now()
 
     val class1 = Event.createClass(
-      "Лекция по ООП",
+      "Лекция ",
       now.plusHours(2),
       now.plusHours(4),
-      "Аудитория 301, Главный корпус",
-      "Разбор паттернов проектирования GoF",
-      "Объектно-ориентированное программирование",
-      "Доц. Петров В.А."
+      "Аудитория",
+      " GoF",
     )
 
     val meeting = Event.createMeeting(
