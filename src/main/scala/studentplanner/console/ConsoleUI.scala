@@ -1,11 +1,13 @@
 package studentplanner.console
 
 import studentplanner.domain.*
-import studentplanner.services.*
 import studentplanner.io.*
-import scala.io.StdIn
+import studentplanner.services.*
+
 import java.time.LocalDateTime
 import java.time.format.{DateTimeFormatter, DateTimeParseException}
+import scala.annotation.tailrec
+import scala.io.StdIn
 
 // Декларативная структура меню
 case class MenuItem(text: String, action: Calendar => Option[Calendar])
@@ -42,7 +44,6 @@ enum TimeIntervalChoice:
 
 // Консольный интерфейс
 object ConsoleUI:
-  import EventType.*, ViewMode.*, ConflictStrategyChoice.*, TimeIntervalChoice.*
 
   private val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
 
@@ -91,6 +92,7 @@ object ConsoleUI:
     NotificationService.displayNotifications(calendar.allEvents)
 
     // LazyList
+    @tailrec
     def menuLoop(cal: Calendar): Unit =
       println(mainMenu.show)
       print("Выберите действие: ")
@@ -296,6 +298,7 @@ object ConsoleUI:
     catch case _: Exception => -1
 
   private def readDateTime(prompt: String): LocalDateTime =
+    @tailrec
     def loop(): LocalDateTime =
       try
         print(s"$prompt: ")
