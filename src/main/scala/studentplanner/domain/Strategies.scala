@@ -6,7 +6,6 @@ import java.time.LocalDateTime
 type ConflictStrategy = (Event, Event) => Boolean
 
 object ConflictStrategies:
-  // Строгая проверка
   val strict: ConflictStrategy = (event1, event2) =>
     val start1 = event1.startTime
     val end1 = event1.endTime
@@ -54,7 +53,6 @@ object TimeIntervalStrategies:
 
     generate(start, baseInterval, Nil)
 
-// Ленивые версии с LazyList 
 type LazyTimeIntervalStrategy = (LocalDateTime, LocalDateTime, Int) => LazyList[LocalDateTime]
 
 object LazyTimeIntervalStrategies:
@@ -72,7 +70,6 @@ object LazyTimeIntervalStrategies:
 
     generate(start, baseInterval)
 
-  // Бесконечная последовательность
   def infinite(intervalMinutes: Int): LocalDateTime => LazyList[LocalDateTime] = start =>
     def generate(current: LocalDateTime): LazyList[LocalDateTime] =
       current #:: generate(current.plusMinutes(intervalMinutes))

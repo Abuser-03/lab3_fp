@@ -9,7 +9,7 @@ import java.time.format.{DateTimeFormatter, DateTimeParseException}
 import scala.annotation.tailrec
 import scala.io.StdIn
 
-// Декларативная структура меню
+
 case class MenuItem(text: String, action: Calendar => Option[Calendar])
 
 case class Menu(title: String, items: List[MenuItem]):
@@ -51,16 +51,16 @@ enum ConflictStrategyChoice:
 enum TimeIntervalChoice:
   case Fixed, Dynamic
 
-// Консольный интерфейс
+
 object ConsoleUI:
 
   private val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
 
-  // Ленивый поток ввода с консоли
+  //  поток ввода с консоли
   private def consoleInputStream: LazyList[String] =
     LazyList.continually(StdIn.readLine())
 
-  // Главное меню (декларативное описание)
+  // Главное меню 
   private lazy val mainMenu: Menu = Menu("ГЛАВНОЕ МЕНЮ", List(
     MenuItem("Добавить событие", cal => Some(addEventMenu(cal))),
     MenuItem("Просмотреть календарь", cal => {
