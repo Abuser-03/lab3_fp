@@ -54,7 +54,7 @@ object TimeIntervalStrategies:
 
     generate(start, baseInterval, Nil)
 
-// Ленивые версии с LazyList - вычисляются по требованию
+// Ленивые версии с LazyList 
 type LazyTimeIntervalStrategy = (LocalDateTime, LocalDateTime, Int) => LazyList[LocalDateTime]
 
 object LazyTimeIntervalStrategies:
@@ -72,7 +72,7 @@ object LazyTimeIntervalStrategies:
 
     generate(start, baseInterval)
 
-  // Бесконечная последовательность - можно брать сколько угодно элементов
+  // Бесконечная последовательность
   def infinite(intervalMinutes: Int): LocalDateTime => LazyList[LocalDateTime] = start =>
     def generate(current: LocalDateTime): LazyList[LocalDateTime] =
       current #:: generate(current.plusMinutes(intervalMinutes))

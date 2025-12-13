@@ -7,10 +7,74 @@ import scala.io.StdIn
 import java.time.LocalDateTime
 import java.time.format.{DateTimeFormatter, DateTimeParseException}
 
-// Консольный интерфейс
+// Декларативная структура меню
+case class MenuItem(text: String, action: Calendar => Option[Calendar])
 
+case class Menu(title: String, items: List[MenuItem]):
+  def show: String =
+    val header = s"\n${"=" * 50}\n$title\n${"=" * 50}"
+    val itemsList = items.zipWithIndex.map { case (item, idx) =>
+      s"${idx + 1}. ${item.text}"
+    }.mkString("\n")
+    val footer = s"0. ${if title == "ГЛАВНОЕ МЕНЮ" then "Выход" else "Назад"}\n${"=" * 50}"
+    s"$header\n$itemsList\n$footer"
+
+  def execute(choice: Int, calendar: Calendar): Option[Calendar] =
+    if choice == 0 then None
+    else if choice > 0 && choice <= items.length then
+      items(choice - 1).action(calendar)
+    else
+      println("Неверный выбор.")
+      Some(calendar)
+
+// Типы для подменю
+enum EventType:
+  case Class, Meeting, Reminder
+
+enum ViewMode:
+  case Simple, Detailed
+
+enum ConflictStrategyChoice:
+  case Strict, Soft
+
+enum TimeIntervalChoice:
+  case Fixed, Dynamic
+
+// Консольный интерфейс
 object ConsoleUI:
+  import EventType.*, ViewMode.*, ConflictStrategyChoice.*, TimeIntervalChoice.*
+
   private val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
+
+  // Ленивый поток ввода с консоли
+  private def consoleInputStream: LazyList[String] =
+    LazyList.continually(StdIn.readLine())
+
+  // Главное меню (декларативное описание)
+  private lazy val mainMenu: Menu = Menu("ГЛАВНОЕ МЕНЮ", List(
+    MenuItem("Добавить событие", cal => Some(addEventMenu(cal))),
+    MenuItem("Просмотреть календарь", cal => {
+      viewCalendarMenu(cal)
+      pause()
+      Some(cal)
+    }),
+    MenuItem("Проверить уведомления", cal => {
+      NotificationService.displayNotifications(cal.allEvents)
+      pause()
+      Some(cal)
+    }),
+    MenuItem("Настройки", cal => Some(settingsMenu(cal))),
+    MenuItem("Добавить демо-события", cal => {
+      val newCal = addDemoEvents(cal)
+      Storage.autoSave(newCal.allEvents)
+      Some(newCal)
+    }),
+    MenuItem("Сохранить данные", cal => {
+      Storage.autoSave(cal.allEvents)
+      pause()
+      Some(cal)
+    })
+  ))
 
   def run(): Unit =
     println("Добро пожаловать в Ежедневник студента!")
@@ -26,96 +90,45 @@ object ConsoleUI:
 
     NotificationService.displayNotifications(calendar.allEvents)
 
-    def loop(cal: Calendar): Unit =
-      showMainMenu()
-      val choice = readInt()
+    // Основной цикл с использованием LazyList
+    def menuLoop(cal: Calendar): Unit =
+      println(mainMenu.show)
+      print("Выберите действие: ")
 
-      choice match
-        case 1 => // Добавить событие
-          val newCal = addEventMenu(cal)
-          Storage.autoSave(newCal.allEvents)
-          loop(newCal)
-
-        case 2 => // Просмотреть календарь
-          viewCalendarMenu(cal)
-          pause()
-          loop(cal)
-
-        case 3 => // Проверить уведомления
-          NotificationService.displayNotifications(cal.allEvents)
-          pause()
-          loop(cal)
-
-        case 4 => // Настройки
-          val newCal = settingsMenu(cal)
-          loop(newCal)
-
-        case 5 => // Добавить демо-события
-          val newCal = addDemoEvents(cal)
-          Storage.autoSave(newCal.allEvents)
-          loop(newCal)
-
-        case 6 => // Сохранить данные
-          Storage.autoSave(cal.allEvents)
-          pause()
-          loop(cal)
-
-        case 0 => // Выход
+      mainMenu.execute(readInt(), cal) match
+        case Some(newCal) => menuLoop(newCal)
+        case None =>
           Storage.autoSave(cal.allEvents)
           println("До свидания! Спасибо за использование Ежедневника студента!")
 
-        case _ =>
-          println("Неверный выбор. Попробуйте снова.")
-          pause()
-          loop(cal)
+    menuLoop(calendar)
 
-    loop(calendar)
-
-  private def showMainMenu(): Unit =
-    println("\n" + "=" * 50)
-    println("ГЛАВНОЕ МЕНЮ")
-    println("=" * 50)
-    println("1. Добавить событие")
-    println("2. Просмотреть календарь")
-    println("3. Проверить уведомления")
-    println("4. Настройки")
-    println("5. Добавить демо-события")
-    println("6. Сохранить данные")
-    println("0. Выход")
-    println("=" * 50)
-    print("Выберите действие: ")
-
+  // Меню добавления события
   private def addEventMenu(calendar: Calendar): Calendar =
-    println("\nДОБАВЛЕНИЕ СОБЫТИЯ")
-    println("-" * 30)
-    println("1. Учебное занятие")
-    println("2. Встреча")
-    println("3. Напоминание")
+    val addEvent = (eventCreator: () => Event) => (cal: Calendar) =>
+      val event = eventCreator()
+      val conflictHandler: List[Event] => Unit = conflicts =>
+        println(s"\nПредупреждение: обнаружено конфликтов: ${conflicts.length}")
+        conflicts.foreach { c =>
+          println(s"  - ${c.title} (${c.startTime.format(dateFormatter)})")
+        }
+        println()
+
+      val newCal = cal.addEvent(event, conflictHandler)
+      Storage.autoSave(newCal.allEvents)
+      println("Событие успешно добавлено!")
+      Some(newCal)
+
+    val eventMenu = Menu("ДОБАВЛЕНИЕ СОБЫТИЯ", List(
+      MenuItem("Учебное занятие", addEvent(() => createClassEvent())),
+      MenuItem("Встреча", addEvent(() => createMeetingEvent())),
+      MenuItem("Напоминание", addEvent(() => createReminderEvent()))
+    ))
+
+    println(eventMenu.show)
     print("Выберите тип события: ")
 
-    val eventType = readInt()
-    val eventOpt = eventType match
-      case 1 => Some(createClassEvent())
-      case 2 => Some(createMeetingEvent())
-      case 3 => Some(createReminderEvent())
-      case _ =>
-        println("Неверный тип события.")
-        None
-
-    eventOpt match
-      case Some(event) =>
-        val conflictHandler: List[Event] => Unit = conflicts =>
-          println(s"\nПредупреждение: обнаружено конфликтов: ${conflicts.length}")
-          conflicts.foreach { c =>
-            println(s"  - ${c.title} (${c.startTime.format(dateFormatter)})")
-          }
-          println()
-
-        val newCal = calendar.addEvent(event, conflictHandler)
-        println("Событие успешно добавлено!")
-        newCal
-
-      case None => calendar
+    eventMenu.execute(readInt(), calendar).getOrElse(calendar)
 
   private def createClassEvent(): Event =
     print("Название занятия: ")
@@ -174,64 +187,67 @@ object ConsoleUI:
     Event.createReminder(title, startTime, endTime, "", description, reminderMinutes)
 
   private def viewCalendarMenu(calendar: Calendar): Unit =
-    println("\nПРОСМОТР КАЛЕНДАРЯ")
-    println("-" * 30)
-    println("1. Простой вид")
-    println("2. Детальный вид")
+    val viewMenu = Menu("ПРОСМОТР КАЛЕНДАРЯ", List(
+      MenuItem("Простой вид", cal => {
+        cal.display()
+        Some(cal)
+      }),
+      MenuItem("Детальный вид", cal => {
+        given EventFormatter[String] = EventFormatter.given_EventFormatter_String
+        cal.displayDetailed()
+        Some(cal)
+      })
+    ))
+
+    println(viewMenu.show)
     print("Выберите вид: ")
 
-    readInt() match
-      case 1 => calendar.display()
-      case 2 =>
-        given EventFormatter[String] = EventFormatter.given_EventFormatter_String
-        calendar.displayDetailed()
-      case _ => println("Неверный выбор.")
+    viewMenu.execute(readInt(), calendar)
 
   private def settingsMenu(calendar: Calendar): Calendar =
-    println("\nНАСТРОЙКИ")
-    println("-" * 30)
-    println("1. Стратегия проверки конфликтов")
-    println("2. Стратегия временных интервалов")
+    val settingsMenu = Menu("НАСТРОЙКИ", List(
+      MenuItem("Стратегия проверки конфликтов", changeConflictStrategy),
+      MenuItem("Стратегия временных интервалов", changeTimeIntervalStrategy)
+    ))
+
+    println(settingsMenu.show)
     print("Выберите настройку: ")
 
-    readInt() match
-      case 1 =>
-        println("Выберите стратегию проверки конфликтов:")
-        println("1. Строгая (точное пересечение)")
-        println("2. Мягкая (с 15-минутным буфером)")
-        print("Ваш выбор: ")
+    settingsMenu.execute(readInt(), calendar).getOrElse(calendar)
 
-        readInt() match
-          case 1 =>
-            println("Установлена строгая стратегия проверки конфликтов.")
-            calendar.withConflictStrategy(ConflictStrategies.strict)
-          case 2 =>
-            println("Установлена мягкая стратегия проверки конфликтов.")
-            calendar.withConflictStrategy(ConflictStrategies.soft)
-          case _ =>
-            println("Неверный выбор.")
-            calendar
+  private def changeConflictStrategy(calendar: Calendar): Option[Calendar] =
+    val strategyMenu = Menu("СТРАТЕГИЯ КОНФЛИКТОВ", List(
+      MenuItem("Строгая (точное пересечение)", cal => {
+        println("Установлена строгая стратегия проверки конфликтов.")
+        Some(cal.withConflictStrategy(ConflictStrategies.strict))
+      }),
+      MenuItem("Мягкая (с 15-минутным буфером)", cal => {
+        println("Установлена мягкая стратегия проверки конфликтов.")
+        Some(cal.withConflictStrategy(ConflictStrategies.soft))
+      })
+    ))
 
-      case 2 =>
-        println("Выберите стратегию временных интервалов:")
-        println("1. Фиксированный интервал")
-        println("2. Динамический интервал")
-        print("Ваш выбор: ")
+    println(strategyMenu.show)
+    print("Ваш выбор: ")
 
-        readInt() match
-          case 1 =>
-            println("Установлена стратегия фиксированного интервала.")
-            calendar.withTimeIntervalStrategy(TimeIntervalStrategies.fixed)
-          case 2 =>
-            println("Установлена стратегия динамического интервала.")
-            calendar.withTimeIntervalStrategy(TimeIntervalStrategies.dynamic(1.2))
-          case _ =>
-            println("Неверный выбор.")
-            calendar
+    strategyMenu.execute(readInt(), calendar)
 
-      case _ =>
-        println("Неверный выбор.")
-        calendar
+  private def changeTimeIntervalStrategy(calendar: Calendar): Option[Calendar] =
+    val intervalMenu = Menu("ВРЕМЕННЫЕ ИНТЕРВАЛЫ", List(
+      MenuItem("Фиксированный интервал", cal => {
+        println("Установлена стратегия фиксированного интервала.")
+        Some(cal.withTimeIntervalStrategy(TimeIntervalStrategies.fixed))
+      }),
+      MenuItem("Динамический интервал", cal => {
+        println("Установлена стратегия динамического интервала.")
+        Some(cal.withTimeIntervalStrategy(TimeIntervalStrategies.dynamic(1.2)))
+      })
+    ))
+
+    println(intervalMenu.show)
+    print("Ваш выбор: ")
+
+    intervalMenu.execute(readInt(), calendar)
 
   private def addDemoEvents(calendar: Calendar): Calendar =
     println("\nДОБАВЛЕНИЕ ДЕМО-СОБЫТИЙ")
