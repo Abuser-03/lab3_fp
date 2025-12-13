@@ -155,9 +155,12 @@ object ConsoleUI:
     for {
       title <- prompt("Название занятия: ")
       _ <- IO.print("Дата и время начала (dd.MM.yyyy HH:mm): ")
-      (startTime, state1) <- inputState.readDateTime(dateFormatter)
+      startResult <- inputState.readDateTime(dateFormatter)
+      startTime = startResult._1
+      state1 = startResult._2
       _ <- IO.print("Дата и время окончания (dd.MM.yyyy HH:mm): ")
-      (endTime, _) <- state1.readDateTime(dateFormatter)
+      endResult <- state1.readDateTime(dateFormatter)
+      endTime = endResult._1
       location <- prompt("Место проведения: ")
       description <- prompt("Описание: ")
       subject <- prompt("Предмет: ")
@@ -172,9 +175,12 @@ object ConsoleUI:
     for {
       title <- prompt("Название встречи: ")
       _ <- IO.print("Дата и время начала (dd.MM.yyyy HH:mm): ")
-      (startTime, state1) <- inputState.readDateTime(dateFormatter)
+      startResult <- inputState.readDateTime(dateFormatter)
+      startTime = startResult._1
+      state1 = startResult._2
       _ <- IO.print("Дата и время окончания (dd.MM.yyyy HH:mm): ")
-      (endTime, _) <- state1.readDateTime(dateFormatter)
+      endResult <- state1.readDateTime(dateFormatter)
+      endTime = endResult._1
       location <- prompt("Место проведения: ")
       description <- prompt("Описание: ")
       participantsStr <- prompt("Введите участников через запятую: ")
@@ -189,7 +195,8 @@ object ConsoleUI:
     for {
       title <- prompt("Название напоминания: ")
       _ <- IO.print("Дата и время напоминания (dd.MM.yyyy HH:mm): ")
-      (startTime, _) <- inputState.readDateTime(dateFormatter)
+      startResult <- inputState.readDateTime(dateFormatter)
+      startTime = startResult._1
       endTime = startTime.plusMinutes(30)
       description <- prompt("Описание: ")
       minutesStr <- prompt("За сколько минут напомнить (по умолчанию 15): ")
@@ -358,4 +365,4 @@ object ConsoleUI:
     IO.print(message).flatMap(_ => IO.readLine())
 
   private def pause: IO[Unit] =
-    IO.printLine("\nНажмите Enter для продолжения...").flatMap(_ => IO.readLine())
+    IO.printLine("\nНажмите Enter для продолжения...").flatMap(_ => IO.readLine()).map(_ => ())
