@@ -34,16 +34,41 @@ case class Menu(title: String, items: List[MenuItem]):
     s"$header\n$itemsList\n$footer"
   }
 
-// Функциональная обертка для чтения из LazyList
-case class InputState(stream: LazyList[String], currentInput: String = ""):
+case class InputState(stream: LazyList[String]):
   def readLine: (String, InputState) =
-    val (head, tail) = (stream.head, stream.tail)
-    (head, InputState(tail, head))
+    (stream.head, InputState(stream.tail))
 
-  def readInt: (Int, InputState) =
+  def readInt: (Either[String, Int], InputState) =
     val (line, nextState) = readLine
-    val result = try line.toInt catch case _: Exception => -1
+    val result = try Right(line.toInt)
+                 catch case _: NumberFormatException => Left(s"'$line' не число")
     (result, nextState)
+
+  def readValidInt(min: Int, max: Int): IO[(Int, InputState)] =
+    stream
+      .map(line => try Right(line.toInt) catch case _: NumberFormatException => Left("Не число"))
+      .map {
+        case Right(n) if n >= min && n <= max => Some((n, InputState(stream.tail)))
+        case Right(n) => IO.printLine(s"От $min до $max, пожалуйста").run(); None
+        case Left(err) => IO.printLine(err).run(); None
+      }
+      .collectFirst { case Some(result) => result }
+      .map(IO.pure)
+      .getOrElse(readValidInt(min, max))
+
+  def readDateTime(formatter: DateTimeFormatter): IO[(LocalDateTime, InputState)] =
+    stream
+      .map { line =>
+        try Right(LocalDateTime.parse(line, formatter))
+        catch case _: DateTimeParseException => Left("Формат: dd.MM.yyyy HH:mm")
+      }
+      .map {
+        case Right(dt) => Some((dt, InputState(stream.tail)))
+        case Left(err) => IO.printLine(err).run(); None
+      }
+      .collectFirst { case Some(result) => result }
+      .map(IO.pure)
+      .getOrElse(readDateTime(formatter))
 
 object ConsoleUI:
   private val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
@@ -69,123 +94,110 @@ object ConsoleUI:
     program.run()
   }
 
-  private def printWelcome: IO[Unit] = for {
-    now <- IO.pure(LocalDateTime.now())
-    _ <- IO.printLine("Добро пожаловать в Ежедневник студента!")
-    _ <- IO.printLine(s"Текущее время: ${now.format(dateFormatter)}")
-    _ <- IO.printLine("")
-  } yield ()
+  private def printWelcome: IO[Unit] =
+    IO.pure(LocalDateTime.now())
+      .flatMap(now => IO.printLine("Добро пожаловать в Ежедневник студента!")
+        .flatMap(_ => IO.printLine(s"Текущее время: ${now.format(dateFormatter)}"))
+        .flatMap(_ => IO.printLine("")))
 
-  private def loadInitialCalendar: IO[Calendar] = IO.pure {
-    val savedEvents = Storage.autoLoad()
-    savedEvents.foldLeft(Calendar.withDefaultGroups) { (cal, event) =>
-      cal.addEvent(event)
-    }
-  }
+  private def loadInitialCalendar: IO[Calendar] =
+    IO.pure(Storage.autoLoad().foldLeft(Calendar.withDefaultGroups)((cal, event) => cal.addEvent(event)))
 
-  private def checkInitialNotifications(calendar: Calendar): IO[Unit] = IO.pure {
-    NotificationService.displayNotifications(calendar.allEvents)
-  }
+  private def checkInitialNotifications(calendar: Calendar): IO[Unit] =
+    IO.pure(NotificationService.displayNotifications(calendar.allEvents))
 
   // Главный функциональный цикл
-  private def mainLoop(calendar: Calendar, inputState: InputState): IO[Unit] = {
-    for {
-      menuText <- mainMenu.show
-      _ <- IO.printLine(menuText)
-      _ <- IO.print("Выберите действие: ")
-      (choice, nextState) = inputState.readInt
-      result <- processChoice(choice, calendar, nextState)
-      _ <- result match {
-        case Some(newCalendar) => mainLoop(newCalendar, nextState)
-        case None =>
-          IO.pure {
-            Storage.autoSave(calendar.allEvents)
-            println("До свидания! Спасибо за использование Ежедневника студента!")
+  private def mainLoop(calendar: Calendar, inputState: InputState): IO[Unit] =
+    mainMenu.show.flatMap { menuText =>
+      IO.printLine(menuText)
+        .flatMap(_ => IO.print("Выберите действие: "))
+        .flatMap(_ => inputState.readValidInt(0, mainMenu.items.length))
+        .flatMap { case (choice, nextState) =>
+          processChoice(choice, calendar).flatMap {
+            case Some(newCalendar) => mainLoop(newCalendar, nextState)
+            case None => IO.pure {
+              Storage.autoSave(calendar.allEvents)
+              println("До свидания! Спасибо за использование Ежедневника студента!")
+            }
           }
-      }
-    } yield ()
-  }
+        }
+    }
 
-  private def processChoice(choice: Int, calendar: Calendar, inputState: InputState): IO[Option[Calendar]] = choice match {
-    case 0 => IO.pure(None)
-    case n if n > 0 && n <= mainMenu.items.length =>
-      mainMenu.items(n - 1).action(calendar)
-    case _ =>
-      for {
-        _ <- IO.printLine("Неверный выбор.")
-        _ <- pause
-      } yield Some(calendar)
-  }
+  private def processChoice(choice: Int, calendar: Calendar): IO[Option[Calendar]] =
+    if choice == 0 then IO.pure(None)
+    else if choice > 0 && choice <= mainMenu.items.length then mainMenu.items(choice - 1).action(calendar)
+    else IO.printLine("Неверный выбор.").flatMap(_ => pause).map(_ => Some(calendar))
 
   // Меню добавления события
-  private def addEventMenu(calendar: Calendar): IO[Option[Calendar]] = {
+  private def addEventMenu(calendar: Calendar): IO[Option[Calendar]] =
     val eventMenu = Menu("ДОБАВЛЕНИЕ СОБЫТИЯ", List(
       MenuItem("Учебное занятие", _ => createClassEventIO(calendar)),
       MenuItem("Встреча", _ => createMeetingEventIO(calendar)),
       MenuItem("Напоминание", _ => createReminderEventIO(calendar))
     ))
+    val inputState = InputState(LazyList.continually(StdIn.readLine()))
 
-    for {
-      menuText <- eventMenu.show
-      _ <- IO.printLine(menuText)
-      _ <- IO.print("Выберите тип события: ")
-      choice <- IO.readLine().map(_.toIntOption.getOrElse(-1))
-      result <- choice match {
-        case 1 => createClassEventIO(calendar)
-        case 2 => createMeetingEventIO(calendar)
-        case 3 => createReminderEventIO(calendar)
-        case _ =>
-          for {
-            _ <- IO.printLine("Неверный выбор.")
-            _ <- pause
-          } yield Some(calendar)
+    eventMenu.show
+      .flatMap(IO.printLine)
+      .flatMap(_ => IO.print("Выберите тип события: "))
+      .flatMap(_ => inputState.readValidInt(0, 3))
+      .flatMap { case (choice, _) =>
+        choice match
+          case 1 => createClassEventIO(calendar)
+          case 2 => createMeetingEventIO(calendar)
+          case 3 => createReminderEventIO(calendar)
+          case 0 => IO.pure(Some(calendar))
+          case _ => IO.printLine("Неверный выбор.").flatMap(_ => pause).map(_ => Some(calendar))
       }
-    } yield result
-  }
 
-  private def createClassEventIO(calendar: Calendar): IO[Option[Calendar]] = for {
-    title <- prompt("Название занятия: ")
-    startTime <- promptDateTime("Дата и время начала (dd.MM.yyyy HH:mm): ")
-    endTime <- promptDateTime("Дата и время окончания (dd.MM.yyyy HH:mm): ")
-    location <- prompt("Место проведения: ")
-    description <- prompt("Описание: ")
-    subject <- prompt("Предмет: ")
-    teacher <- prompt("Преподаватель: ")
+  private def createClassEventIO(calendar: Calendar): IO[Option[Calendar]] =
+    val inputState = InputState(LazyList.continually(StdIn.readLine()))
+    for {
+      title <- prompt("Название занятия: ")
+      _ <- IO.print("Дата и время начала (dd.MM.yyyy HH:mm): ")
+      (startTime, state1) <- inputState.readDateTime(dateFormatter)
+      _ <- IO.print("Дата и время окончания (dd.MM.yyyy HH:mm): ")
+      (endTime, _) <- state1.readDateTime(dateFormatter)
+      location <- prompt("Место проведения: ")
+      description <- prompt("Описание: ")
+      subject <- prompt("Предмет: ")
+      teacher <- prompt("Преподаватель: ")
+      event = Event.createClass(title, startTime, endTime, location, description, subject, teacher)
+      _ <- IO.printLine("Событие успешно добавлено!")
+      _ <- pause
+    } yield Some(handleConflicts(calendar, event))
 
-    event = Event.createClass(title, startTime, endTime, location, description, subject, teacher)
-    newCalendar = handleConflicts(calendar, event)
-    _ <- IO.printLine("Событие успешно добавлено!")
-    _ <- pause
-  } yield Some(newCalendar)
+  private def createMeetingEventIO(calendar: Calendar): IO[Option[Calendar]] =
+    val inputState = InputState(LazyList.continually(StdIn.readLine()))
+    for {
+      title <- prompt("Название встречи: ")
+      _ <- IO.print("Дата и время начала (dd.MM.yyyy HH:mm): ")
+      (startTime, state1) <- inputState.readDateTime(dateFormatter)
+      _ <- IO.print("Дата и время окончания (dd.MM.yyyy HH:mm): ")
+      (endTime, _) <- state1.readDateTime(dateFormatter)
+      location <- prompt("Место проведения: ")
+      description <- prompt("Описание: ")
+      participantsStr <- prompt("Введите участников через запятую: ")
+      participants = participantsStr.split(",").map(_.trim).toList
+      event = Event.createMeeting(title, startTime, endTime, location, description, participants)
+      _ <- IO.printLine("Событие успешно добавлено!")
+      _ <- pause
+    } yield Some(handleConflicts(calendar, event))
 
-  private def createMeetingEventIO(calendar: Calendar): IO[Option[Calendar]] = for {
-    title <- prompt("Название встречи: ")
-    startTime <- promptDateTime("Дата и время начала (dd.MM.yyyy HH:mm): ")
-    endTime <- promptDateTime("Дата и время окончания (dd.MM.yyyy HH:mm): ")
-    location <- prompt("Место проведения: ")
-    description <- prompt("Описание: ")
-    participantsStr <- prompt("Введите участников через запятую: ")
-
-    participants = participantsStr.split(",").map(_.trim).toList
-    event = Event.createMeeting(title, startTime, endTime, location, description, participants)
-    newCalendar = handleConflicts(calendar, event)
-    _ <- IO.printLine("Событие успешно добавлено!")
-    _ <- pause
-  } yield Some(newCalendar)
-
-  private def createReminderEventIO(calendar: Calendar): IO[Option[Calendar]] = for {
-    title <- prompt("Название напоминания: ")
-    startTime <- promptDateTime("Дата и время напоминания (dd.MM.yyyy HH:mm): ")
-    endTime = startTime.plusMinutes(30)
-    description <- prompt("Описание: ")
-    minutesStr <- prompt("За сколько минут напомнить (по умолчанию 15): ")
-
-    reminderMinutes = if minutesStr.isEmpty then 15 else minutesStr.toIntOption.getOrElse(15)
-    event = Event.createReminder(title, startTime, endTime, "", description, reminderMinutes)
-    newCalendar = handleConflicts(calendar, event)
-    _ <- IO.printLine("Событие успешно добавлено!")
-    _ <- pause
-  } yield Some(newCalendar)
+  private def createReminderEventIO(calendar: Calendar): IO[Option[Calendar]] =
+    val inputState = InputState(LazyList.continually(StdIn.readLine()))
+    for {
+      title <- prompt("Название напоминания: ")
+      _ <- IO.print("Дата и время напоминания (dd.MM.yyyy HH:mm): ")
+      (startTime, _) <- inputState.readDateTime(dateFormatter)
+      endTime = startTime.plusMinutes(30)
+      description <- prompt("Описание: ")
+      minutesStr <- prompt("За сколько минут напомнить (по умолчанию 15): ")
+      reminderMinutes = if minutesStr.isEmpty then 15 else minutesStr.toIntOption.getOrElse(15)
+      event = Event.createReminder(title, startTime, endTime, "", description, reminderMinutes)
+      _ <- IO.printLine("Событие успешно добавлено!")
+      _ <- pause
+    } yield Some(handleConflicts(calendar, event))
 
   private def handleConflicts(calendar: Calendar, event: Event): Calendar = {
     val conflicts = calendar.findConflicts(event)
@@ -199,213 +211,151 @@ object ConsoleUI:
     calendar.addEvent(event, _ => ())
   }
 
-  private def viewCalendarMenu(calendar: Calendar): IO[Option[Calendar]] = {
+  private def viewCalendarMenu(calendar: Calendar): IO[Option[Calendar]] =
     val viewMenu = Menu("ПРОСМОТР КАЛЕНДАРЯ", List(
-      MenuItem("Простой вид", cal => {
-        cal.display()
-        pause.map(_ => Some(cal))
-      }),
+      MenuItem("Простой вид", cal => IO.pure(cal.display()).flatMap(_ => pause).map(_ => Some(cal))),
       MenuItem("Детальный вид", cal => {
         given EventFormatter[String] = EventFormatter.given_EventFormatter_String
-        cal.displayDetailed()
-        pause.map(_ => Some(cal))
+        IO.pure(cal.displayDetailed()).flatMap(_ => pause).map(_ => Some(cal))
       })
     ))
+    val inputState = InputState(LazyList.continually(StdIn.readLine()))
 
-    for {
-      menuText <- viewMenu.show
-      _ <- IO.printLine(menuText)
-      _ <- IO.print("Выберите вид: ")
-      choice <- IO.readLine().map(_.toIntOption.getOrElse(-1))
-      result <- choice match {
-        case 1 =>
-          calendar.display()
-          pause.map(_ => Some(calendar))
-        case 2 =>
-          given EventFormatter[String] = EventFormatter.given_EventFormatter_String
-          calendar.displayDetailed()
-          pause.map(_ => Some(calendar))
-        case _ =>
-          for {
-            _ <- IO.printLine("Неверный выбор.")
-            _ <- pause
-          } yield Some(calendar)
+    viewMenu.show
+      .flatMap(IO.printLine)
+      .flatMap(_ => IO.print("Выберите вид: "))
+      .flatMap(_ => inputState.readValidInt(0, 2))
+      .flatMap { case (choice, _) =>
+        choice match
+          case 1 => IO.pure(calendar.display()).flatMap(_ => pause).map(_ => Some(calendar))
+          case 2 =>
+            given EventFormatter[String] = EventFormatter.given_EventFormatter_String
+            IO.pure(calendar.displayDetailed()).flatMap(_ => pause).map(_ => Some(calendar))
+          case 0 => IO.pure(Some(calendar))
+          case _ => IO.printLine("Неверный выбор.").flatMap(_ => pause).map(_ => Some(calendar))
       }
-    } yield result
-  }
 
   private def checkNotifications(calendar: Calendar): IO[Option[Calendar]] =
-    for {
-      _ <- IO.pure(NotificationService.displayNotifications(calendar.allEvents))
-      _ <- pause
-    } yield Some(calendar)
+    IO.pure(NotificationService.displayNotifications(calendar.allEvents))
+      .flatMap(_ => pause)
+      .map(_ => Some(calendar))
 
-  private def settingsMenu(calendar: Calendar): IO[Option[Calendar]] = {
+  private def settingsMenu(calendar: Calendar): IO[Option[Calendar]] =
     val settingsMenu = Menu("НАСТРОЙКИ", List(
       MenuItem("Стратегия проверки конфликтов", changeConflictStrategy),
       MenuItem("Стратегия временных интервалов", changeTimeIntervalStrategy)
     ))
+    val inputState = InputState(LazyList.continually(StdIn.readLine()))
 
-    for {
-      menuText <- settingsMenu.show
-      _ <- IO.printLine(menuText)
-      _ <- IO.print("Выберите настройку: ")
-      choice <- IO.readLine().map(_.toIntOption.getOrElse(-1))
-      result <- choice match {
-        case 1 => changeConflictStrategy(calendar)
-        case 2 => changeTimeIntervalStrategy(calendar)
-        case _ =>
-          for {
-            _ <- IO.printLine("Неверный выбор.")
-            _ <- pause
-          } yield Some(calendar)
+    settingsMenu.show
+      .flatMap(IO.printLine)
+      .flatMap(_ => IO.print("Выберите настройку: "))
+      .flatMap(_ => inputState.readValidInt(0, 2))
+      .flatMap { case (choice, _) =>
+        choice match
+          case 1 => changeConflictStrategy(calendar)
+          case 2 => changeTimeIntervalStrategy(calendar)
+          case 0 => IO.pure(Some(calendar))
+          case _ => IO.printLine("Неверный выбор.").flatMap(_ => pause).map(_ => Some(calendar))
       }
-    } yield result
-  }
 
-  private def changeConflictStrategy(calendar: Calendar): IO[Option[Calendar]] = {
-    val strategyMenu = Menu("СТРАТЕГИЯ КОНФЛИКТОВ", List(
-      MenuItem("Строгая (точное пересечение)", cal => {
-        IO.printLine("Установлена строгая стратегия проверки конфликтов.")
-          .map(_ => Some(cal.withConflictStrategy(ConflictStrategies.strict)))
-      }),
-      MenuItem("Мягкая (с 15-минутным буфером)", cal => {
-        IO.printLine("Установлена мягкая стратегия проверки конфликтов.")
-          .map(_ => Some(cal.withConflictStrategy(ConflictStrategies.soft)))
-      })
-    ))
+  private def changeConflictStrategy(calendar: Calendar): IO[Option[Calendar]] =
+    val inputState = InputState(LazyList.continually(StdIn.readLine()))
 
-    for {
-      menuText <- strategyMenu.show
-      _ <- IO.printLine(menuText)
-      _ <- IO.print("Ваш выбор: ")
-      choice <- IO.readLine().map(_.toIntOption.getOrElse(-1))
-      result <- choice match {
-        case 1 =>
-          IO.printLine("Установлена строгая стратегия проверки конфликтов.")
+    IO.printLine("\n=== СТРАТЕГИЯ КОНФЛИКТОВ ===\n1. Строгая (точное пересечение)\n2. Мягкая (с 15-минутным буфером)\n0. Назад")
+      .flatMap(_ => IO.print("Ваш выбор: "))
+      .flatMap(_ => inputState.readValidInt(0, 2))
+      .flatMap { case (choice, _) =>
+        choice match
+          case 1 => IO.printLine("Установлена строгая стратегия.")
             .map(_ => Some(calendar.withConflictStrategy(ConflictStrategies.strict)))
-        case 2 =>
-          IO.printLine("Установлена мягкая стратегия проверки конфликтов.")
+          case 2 => IO.printLine("Установлена мягкая стратегия.")
             .map(_ => Some(calendar.withConflictStrategy(ConflictStrategies.soft)))
-        case _ =>
-          for {
-            _ <- IO.printLine("Неверный выбор.")
-            _ <- pause
-          } yield Some(calendar)
+          case 0 => IO.pure(Some(calendar))
+          case _ => IO.printLine("Неверный выбор.").map(_ => Some(calendar))
       }
-    } yield result
-  }
 
-  private def changeTimeIntervalStrategy(calendar: Calendar): IO[Option[Calendar]] = {
-    val intervalMenu = Menu("ВРЕМЕННЫЕ ИНТЕРВАЛЫ", List(
-      MenuItem("Фиксированный интервал", cal => {
-        IO.printLine("Установлена стратегия фиксированного интервала.")
-          .map(_ => Some(cal.withTimeIntervalStrategy(TimeIntervalStrategies.fixed)))
-      }),
-      MenuItem("Динамический интервал", cal => {
-        IO.printLine("Установлена стратегия динамического интервала.")
-          .map(_ => Some(cal.withTimeIntervalStrategy(TimeIntervalStrategies.dynamic(1.2))))
-      })
-    ))
+  private def changeTimeIntervalStrategy(calendar: Calendar): IO[Option[Calendar]] =
+    val inputState = InputState(LazyList.continually(StdIn.readLine()))
 
-    for {
-      menuText <- intervalMenu.show
-      _ <- IO.printLine(menuText)
-      _ <- IO.print("Ваш выбор: ")
-      choice <- IO.readLine().map(_.toIntOption.getOrElse(-1))
-      result <- choice match {
-        case 1 =>
-          IO.printLine("Установлена стратегия фиксированного интервала.")
+    IO.printLine("\n=== ВРЕМЕННЫЕ ИНТЕРВАЛЫ ===\n1. Фиксированный интервал\n2. Динамический интервал\n0. Назад")
+      .flatMap(_ => IO.print("Ваш выбор: "))
+      .flatMap(_ => inputState.readValidInt(0, 2))
+      .flatMap { case (choice, _) =>
+        choice match
+          case 1 => IO.printLine("Установлена стратегия фиксированного интервала.")
             .map(_ => Some(calendar.withTimeIntervalStrategy(TimeIntervalStrategies.fixed)))
-        case 2 =>
-          IO.printLine("Установлена стратегия динамического интервала.")
+          case 2 => IO.printLine("Установлена стратегия динамического интервала.")
             .map(_ => Some(calendar.withTimeIntervalStrategy(TimeIntervalStrategies.dynamic(1.2))))
-        case _ =>
-          for {
-            _ <- IO.printLine("Неверный выбор.")
-            _ <- pause
-          } yield Some(calendar)
+          case 0 => IO.pure(Some(calendar))
+          case _ => IO.printLine("Неверный выбор.").map(_ => Some(calendar))
       }
-    } yield result
-  }
 
   private def addDemoEventsAction(calendar: Calendar): IO[Option[Calendar]] =
-    for {
-      _ <- IO.printLine("\nДОБАВЛЕНИЕ ДЕМО-СОБЫТИЙ")
-      _ <- IO.printLine("-" * 30)
-      newCalendar <- IO.pure(addDemoEvents(calendar))
-      _ <- IO.printLine("Демонстрационные события добавлены.")
-      _ <- pause
-    } yield Some(newCalendar)
+    IO.printLine("\nДОБАВЛЕНИЕ ДЕМО-СОБЫТИЙ")
+      .flatMap(_ => IO.printLine("-" * 30))
+      .flatMap(_ => IO.pure(addDemoEvents(calendar)))
+      .flatMap { newCalendar =>
+        IO.printLine("Демонстрационные события добавлены.")
+          .flatMap(_ => pause)
+          .map(_ => Some(newCalendar))
+      }
 
   private def addDemoEvents(calendar: Calendar): Calendar = {
     val now = LocalDateTime.now()
 
-    val class1 = Event.createClass(
-      "Лекция ",
+    val lecture = Event.createClass(
+      "Как не уснуть на парах",
       now.plusHours(2),
       now.plusHours(4),
-      " 304",
-      "Паттерны проектирования",
-      "",
-      ""
+      "Аудитория 404 (не найдена)",
+      "Лекция о том, почему LazyList лениво вычисляется, а студенты нет",
+      "Функциональное программирование и кофеин",
+      "Профессор Монад"
     )
 
     val meeting = Event.createMeeting(
-      "Встреча проекта",
+      "Срочное совещание о переносе дедлайна",
       now.plusHours(1),
       now.plusHours(2),
-      " 405",
-      "Обсуждение архитектуры",
-      List("")
+      "Кабинет декана (если найдёте)",
+      "Обсуждаем, как убедить препода что 'компилятор съел мою домашку'",
+      List("Староста", "Ответственный за оправдания", "Тот кто точно не сделал")
     )
 
     val reminder = Event.createReminder(
-      "Сдать лабораторную работу",
-      now.plusDays(1).withHour(18).withMinute(0),
-      now.plusDays(1).withHour(18).withMinute(30),
+      "Паника перед дедлайном",
+      now.plusDays(1).withHour(3).withMinute(0),
+      now.plusDays(1).withHour(3).withMinute(30),
       "",
-      "Не забыть сдать работу по функциональному программированию",
+      "Начать делать то, что задали месяц назад. Кофе припасён, stackoverflow открыт, IDE запущена.",
       60
     )
 
+    val exam = Event.createClass(
+      "Экзамен по квантовой механике случайных багов",
+      now.plusDays(7).withHour(9).withMinute(0),
+      now.plusDays(7).withHour(12).withMinute(0),
+      "Главный корпус, там где wifi не ловит",
+      "Принести: ручку, мозг (опционально), удачу (обязательно)",
+      "Теория относительности дедлайнов",
+      "Доктор Баг Фиксер"
+    )
+
     calendar
-      .addEvent(class1)
+      .addEvent(lecture)
       .addEvent(meeting)
       .addEvent(reminder)
+      .addEvent(exam)
   }
 
   private def saveDataAction(calendar: Calendar): IO[Option[Calendar]] =
-    for {
-      _ <- IO.pure(Storage.autoSave(calendar.allEvents))
-      _ <- pause
-    } yield Some(calendar)
+    IO.pure(Storage.autoSave(calendar.allEvents))
+      .flatMap(_ => pause)
+      .map(_ => Some(calendar))
 
-  // Вспомогательные функции для чистого ввода
   private def prompt(message: String): IO[String] =
-    IO.readLine(message + " ")
-
-  private def promptDateTime(promptText: String): IO[LocalDateTime] =
-    readDateTimeLoop(promptText).flatMap {
-      case Some(dt) => IO.pure(dt)
-      case None => promptDateTime(promptText) // рекурсия при ошибке
-    }
-
-  private def readDateTimeLoop(promptText: String): IO[Option[LocalDateTime]] =
-    for {
-      input <- prompt(promptText)
-      result <- try {
-        IO.pure(Some(LocalDateTime.parse(input, dateFormatter)))
-      } catch {
-        case _: DateTimeParseException =>
-          for {
-            _ <- IO.printLine("Неверный формат даты. Используйте dd.MM.yyyy HH:mm")
-          } yield None
-      }
-    } yield result
+    IO.print(message).flatMap(_ => IO.readLine())
 
   private def pause: IO[Unit] =
-    for {
-      _ <- IO.printLine("\nНажмите Enter для продолжения...")
-      _ <- IO.readLine()
-    } yield ()
+    IO.printLine("\nНажмите Enter для продолжения...").flatMap(_ => IO.readLine())
