@@ -90,7 +90,7 @@ object ConsoleUI:
 
     NotificationService.displayNotifications(calendar.allEvents)
 
-    // Основной цикл с использованием LazyList
+    // LazyList
     def menuLoop(cal: Calendar): Unit =
       println(mainMenu.show)
       print("Выберите действие: ")
@@ -266,20 +266,20 @@ object ConsoleUI:
     )
 
     val meeting = Event.createMeeting(
-      "Встреча с научным руководителем",
+      "Встреча ",
       now.plusHours(1),
       now.plusHours(2),
-      "Кабинет 405, Научный корпус",
-      "Обсуждение курсовой работы",
-      List("Иванов И.И.", "Сидоров С.С.", "Козлов К.К.")
+      "Кабинет 405",
+      "Обсуждение р",
+      List("Иванов И.И.")
     )
 
     val reminder = Event.createReminder(
-      "Сдать лабораторную работу по Scala",
+      "Сдать работу ",
       now.plusDays(1).withHour(18).withMinute(0),
       now.plusDays(1).withHour(18).withMinute(30),
       "",
-      "Не забыть сдать работу по функциональному программированию до дедлайна",
+      "Не забыть сдать работу ",
       60
     )
 
