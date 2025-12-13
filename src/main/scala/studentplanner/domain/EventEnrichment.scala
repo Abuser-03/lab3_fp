@@ -58,7 +58,7 @@ case class RecurringEvent(
         Event.ReminderEvent(t, newStart, newEnd, l, d, r)
 
 // Элементы календаря
- enum CalendarItem:
+enum CalendarItem:
   case Single(event: Event)
   case Group(name: String, items: List[CalendarItem])
 
