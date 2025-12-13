@@ -34,7 +34,7 @@ object ConflictStrategies:
 
     start1.isBefore(end2) && start2.isBefore(end1)
 
-// Генерация временных интервалов
+// Стратегии генерации временных интервалов
 type TimeIntervalStrategy = (LocalDateTime, LocalDateTime, Int) => List[LocalDateTime]
 
 object TimeIntervalStrategies:
@@ -53,6 +53,31 @@ object TimeIntervalStrategies:
         generate(current.plusMinutes(interval), nextInterval, current :: acc)
 
     generate(start, baseInterval, Nil)
+
+// Ленивые версии с LazyList - вычисляются по требованию
+type LazyTimeIntervalStrategy = (LocalDateTime, LocalDateTime, Int) => LazyList[LocalDateTime]
+
+object LazyTimeIntervalStrategies:
+  val fixed: LazyTimeIntervalStrategy = (start, end, intervalMinutes) =>
+    def generate(current: LocalDateTime): LazyList[LocalDateTime] =
+      if current.isAfter(end) then LazyList.empty
+      else current #:: generate(current.plusMinutes(intervalMinutes))
+
+    generate(start)
+
+  def dynamic(multiplier: Double): LazyTimeIntervalStrategy = (start, end, baseInterval) =>
+    def generate(current: LocalDateTime, interval: Int): LazyList[LocalDateTime] =
+      if current.isAfter(end) then LazyList.empty
+      else current #:: generate(current.plusMinutes(interval), (interval * multiplier).toInt)
+
+    generate(start, baseInterval)
+
+  // Бесконечная последовательность - можно брать сколько угодно элементов
+  def infinite(intervalMinutes: Int): LocalDateTime => LazyList[LocalDateTime] = start =>
+    def generate(current: LocalDateTime): LazyList[LocalDateTime] =
+      current #:: generate(current.plusMinutes(intervalMinutes))
+
+    generate(start)
 
 // Форматирование событий
 trait EventFormatter[A]:

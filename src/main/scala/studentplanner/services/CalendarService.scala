@@ -10,7 +10,11 @@ case class Calendar(
   conflictStrategy: ConflictStrategy = ConflictStrategies.soft,
   timeIntervalStrategy: TimeIntervalStrategy = TimeIntervalStrategies.fixed
 ):
-  def allEvents: List[Event] = items.flatMap(_.events)
+  // Кэшируем часто используемые вычисления
+  lazy val allEvents: List[Event] = items.flatMap(_.events)
+  lazy val sortedEvents: List[Event] = allEvents.sortBy(_.startTime)
+  lazy val eventsByDate: Map[java.time.LocalDate, List[Event]] =
+    allEvents.groupBy(_.startTime.toLocalDate)
 
   def addEvent(event: Event, onConflict: List[Event] => Unit = _ => ()): Calendar =
     val conflicts = findConflicts(event)
@@ -25,8 +29,22 @@ case class Calendar(
   def findConflicts(event: Event): List[Event] =
     allEvents.filter(e => e != event && conflictStrategy(event, e))
 
+  // С .view для оптимизации на больших календарях
+  def findConflictsLazy(event: Event): List[Event] =
+    allEvents.view
+      .filter(e => e != event && conflictStrategy(event, e))
+      .toList
+
+  def hasConflict(event: Event): Boolean =
+    allEvents.view.exists(e => e != event && conflictStrategy(event, e))
+
   def generateTimePoints(start: LocalDateTime, end: LocalDateTime, interval: Int): List[LocalDateTime] =
     timeIntervalStrategy(start, end, interval)
+
+  def eventsInRange(start: LocalDateTime, end: LocalDateTime): List[Event] =
+    allEvents.view
+      .filter(e => !e.startTime.isBefore(start) && !e.startTime.isAfter(end))
+      .toList
 
   def withConflictStrategy(strategy: ConflictStrategy): Calendar =
     copy(conflictStrategy = strategy)

@@ -9,6 +9,25 @@ import java.nio.file.{Files, Paths, StandardOpenOption}
 object Storage:
   private val defaultFilePath = "student_calendar.json"
 
+  // Обертка для логирования с замером времени
+  private def withLogging[A](operationName: String)(operation: => A): A =
+    println(s"[Начало] $operationName...")
+    val startTime = System.currentTimeMillis()
+    try
+      val result = operation
+      val duration = System.currentTimeMillis() - startTime
+      println(s"[Успех] $operationName завершено за ${duration}ms")
+      result
+    catch
+      case e: Exception =>
+        val duration = System.currentTimeMillis() - startTime
+        println(s"[Ошибка] $operationName провалено за ${duration}ms: ${e.getMessage}")
+        throw e
+
+  // Вспомогательная функция для условного выполнения
+  private def executeIf[A](condition: Boolean)(operation: => A)(default: => A): A =
+    if condition then operation else default
+
   def loadEvents(filePath: String = defaultFilePath): Either[String, List[Event]] =
     Try {
       Using(Source.fromFile(filePath))(_.mkString).get
@@ -57,3 +76,18 @@ object Storage:
         case Left(error) =>
           println(s"Ошибка при загрузке: $error")
           List.empty
+
+  // С логированием времени выполнения
+  def autoLoadWithLogging(filePath: String = defaultFilePath): List[Event] =
+    withLogging("Загрузка событий") {
+      autoLoad(filePath)
+    }
+
+  // Загружает только если файл существует
+  def loadIfExists(filePath: String = defaultFilePath): List[Event] =
+    executeIf(fileExists(filePath)) {
+      loadEvents(filePath).getOrElse(List.empty)
+    } {
+      println(s"Файл $filePath не найден")
+      List.empty
+    }

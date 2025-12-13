@@ -27,6 +27,24 @@ case class RecurringEvent(
 
     generate(event.startTime.plusDays(intervalDays), Nil).reverse
 
+  // Ленивая версия для больших периодов
+  def generateOccurrencesLazy: LazyList[Event] =
+    def generate(current: LocalDateTime): LazyList[Event] =
+      if current.toLocalDate.isAfter(endDate) then LazyList.empty
+      else
+        val newEvent = updateEventTime(event, current)
+        newEvent #:: generate(current.plusDays(intervalDays))
+
+    generate(event.startTime.plusDays(intervalDays))
+
+  // Без ограничения по дате
+  def generateInfinite: LazyList[Event] =
+    def generate(current: LocalDateTime): LazyList[Event] =
+      val newEvent = updateEventTime(event, current)
+      newEvent #:: generate(current.plusDays(intervalDays))
+
+    generate(event.startTime.plusDays(intervalDays))
+
   private def updateEventTime(event: Event, newStart: LocalDateTime): Event =
     val duration = java.time.Duration.between(event.startTime, event.endTime)
     val newEnd = newStart.plus(duration)
@@ -40,7 +58,7 @@ case class RecurringEvent(
         Event.ReminderEvent(t, newStart, newEnd, l, d, r)
 
 // Элементы календаря
-enum CalendarItem:
+ enum CalendarItem:
   case Single(event: Event)
   case Group(name: String, items: List[CalendarItem])
 
